@@ -147,7 +147,7 @@ struct FastTable:
         var entries_ptr = self.entries.unsafe_ptr()
         var slot = Int(hash_city & UInt64(FAST_TABLE_CAPACITY - 1))
         while True:
-            ref entry = entries_ptr[unsafe_offset=slot]
+            ref entry = entries_ptr.unsafe_offset(slot)[]
             if entry.n == 0:
                 entry.hash = hash_city
                 entry.city_start = city_start
@@ -220,7 +220,7 @@ struct CompactTable:
         var entries_ptr = self.entries.unsafe_ptr()
         var slot = Int(hash_city & UInt64(FAST_TABLE_CAPACITY - 1))
         while True:
-            ref entry = entries_ptr[unsafe_offset=slot]
+            ref entry = entries_ptr.unsafe_offset(slot)[]
             if entry.n == 0:
                 entry.hash = hash_city
                 entry.sum = val
@@ -244,7 +244,7 @@ struct CompactTable:
         var entries_ptr = self.entries.unsafe_ptr()
         var slot = Int(other.hash & UInt64(FAST_TABLE_CAPACITY - 1))
         while True:
-            ref entry = entries_ptr[unsafe_offset=slot]
+            ref entry = entries_ptr.unsafe_offset(slot)[]
             if entry.n == 0:
                 entry = other.copy()
                 self.city_starts[slot] = city_start
@@ -277,7 +277,7 @@ def format_output[
     M: Measurement, origin: ImmOrigin
 ](
     d: Dict[UInt64, M],
-    city_names: Dict[UInt64, ImmStringSpan[origin]],
+    city_names: Dict[UInt64, StringSpan[origin]],
 ) raises -> String:
     var cities = [
         "{}={}".format(entry.value, d[entry.key])
@@ -332,8 +332,8 @@ def process_borrowed_float[
         if line.byte_length() == 0:
             continue
         var station = line.split(";")
-        var city: StringSpan[origin] = station[0]
-        var val = atof(station[1])
+        var city: StringSpan[origin] = next(station)
+        var val = atof(next(station))
         if city in d:
             d[city].update(val)
         else:
@@ -361,8 +361,8 @@ def process_borrowed_int[
         if line.byte_length() == 0:
             continue
         var station = line.split(";")
-        var city: StringSpan[origin] = station[0]
-        var val = parse_temperature_int(station[1])
+        var city: StringSpan[origin] = next(station)
+        var val = parse_temperature_int(next(station))
         if city in d:
             d[city].update(val)
         else:
@@ -389,11 +389,11 @@ def parse_temperature_digits(
 def station_fingerprint(city_ptr: Pointer[UInt8, _], city_len: Int) -> UInt64:
     var last = city_len - 1
     var signature = UInt64(city_len)
-    signature |= UInt64(city_ptr[unsafe_offset=0]) << 8
-    signature |= UInt64(city_ptr[unsafe_offset=min(1, last)]) << 16
-    signature |= UInt64(city_ptr[unsafe_offset=min(2, last)]) << 24
-    signature |= UInt64(city_ptr[unsafe_offset=city_len // 2]) << 32
-    signature |= UInt64(city_ptr[unsafe_offset=last]) << 40
+    signature |= UInt64(city_ptr[]) << 8
+    signature |= UInt64(city_ptr.unsafe_offset(min(1, last))[]) << 16
+    signature |= UInt64(city_ptr.unsafe_offset(min(2, last))[]) << 24
+    signature |= UInt64(city_ptr.unsafe_offset(city_len // 2)[]) << 32
+    signature |= UInt64(city_ptr.unsafe_offset(last)[]) << 40
     signature ^= signature >> 33
     signature *= 0xFF51AFD7ED558CCD
     return signature ^ (signature >> 33)
@@ -485,8 +485,8 @@ def process_chunk[
                 tail_pos += 1
                 continue
             var station = l.split(";")
-            var city = station[0]
-            var val = parse_temperature_int(station[1])
+            var city = next(station)
+            var val = parse_temperature_int(next(station))
 
             var hash_city = hash(city)
 
@@ -570,8 +570,8 @@ def process_chunk_fast[
             if line.byte_length() == 0:
                 continue
             var station = line.split(";")
-            var city = station[0]
-            var val = parse_temperature_int(station[1])
+            var city = next(station)
+            var val = parse_temperature_int(next(station))
             var hash_city: UInt64
             comptime if sampled_hash:
                 var city_len = city.byte_length()
@@ -662,12 +662,12 @@ def process_chunk_compact(
             if line.byte_length() == 0:
                 continue
             var station = line.split(";")
-            var city = station[0]
+            var city = next(station)
             var city_len = city.byte_length()
             var hash_city = station_fingerprint(
                 data_ptr.unsafe_offset(tail_pos), city_len
             )
-            var val = parse_temperature_int(station[1])
+            var val = parse_temperature_int(next(station))
             table.update(hash_city, tail_pos, city_len, val)
             tail_pos += line.byte_length() + 1
 
@@ -753,7 +753,7 @@ def process_parallel[
 
 
 struct MMap:
-    comptime RawPointer = Pointer[UInt8, ImmUntrackedOrigin]
+    comptime RawPointer = Pointer[UInt8, ImmUnsafeUntrackedOrigin]
     comptime ptr = Optional[Self.RawPointer]
     var _data: Self.ptr
     var _size: Int
@@ -833,9 +833,9 @@ def process_parallel_fast[
 
     ref final_table = thread_tables[0]
     for worker_id in range(1, num_workers):
-        for entry in thread_tables[worker_id].entries:
-            if entry.n != 0:
-                var other = entry.copy()
+        for slot in range(FAST_TABLE_CAPACITY):
+            var other = thread_tables[worker_id].entries[slot].copy()
+            if other.n != 0:
                 final_table.merge(other)
 
     return format_output(data, final_table)
@@ -906,8 +906,8 @@ def process_1brc[version: Int](file_path: String) raises -> String:
                 if l.byte_length() == 0:
                     continue
                 var station = l.split(";")
-                var city = String(station[0])
-                var val = atof(station[1])
+                var city = String(next(station))
+                var val = atof(next(station))
                 if city in d:
                     d[city].update(val)
                 else:
@@ -928,12 +928,13 @@ def process_1brc[version: Int](file_path: String) raises -> String:
         var d = Dict[UInt64, MeasurementInt](capacity=1024)
         with open(file_path, "r") as file:
             var data = file.read_bytes()
-            var city_names = Dict[UInt64, StringSpan[origin_of(data)]](
+            var data_span = Span(data)
+            var city_names = Dict[UInt64, StringSpan[data_span.origin]](
                 capacity=1024
             )
 
             process_chunk[simd_parsing=False](
-                data, 0, len(data) - 1, d, city_names
+                data_span, 0, len(data) - 1, d, city_names
             )
             return format_output(d, city_names)
 
@@ -941,10 +942,11 @@ def process_1brc[version: Int](file_path: String) raises -> String:
         var d = Dict[UInt64, MeasurementInt](capacity=1024)
         with open(file_path, "r") as file:
             var data = file.read_bytes()
-            var city_names = Dict[UInt64, StringSpan[origin_of(data)]](
+            var data_span = Span(data)
+            var city_names = Dict[UInt64, StringSpan[data_span.origin]](
                 capacity=1024
             )
-            process_chunk(data, 0, len(data) - 1, d, city_names)
+            process_chunk(data_span, 0, len(data) - 1, d, city_names)
             return format_output(d, city_names)
 
     elif version == 5:
