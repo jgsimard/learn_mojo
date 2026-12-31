@@ -265,19 +265,17 @@ def format_output[M: Measurement](d: Dict[String, M]) raises -> String:
     return "{" + ", \n".join(cities) + "}"
 
 
-def format_output[
-    M: Measurement, origin: ImmOrigin
-](d: Dict[StringSpan[origin], M]) raises -> String:
+def format_output[M: Measurement](d: Dict[StringSpan[_], M]) raises -> String:
     var cities = [String(t"{entry.key}={entry.value}") for entry in d.items()]
     sort(cities)
     return "{" + ", \n".join(cities) + "}"
 
 
 def format_output[
-    M: Measurement, origin: ImmOrigin
+    M: Measurement
 ](
     d: Dict[UInt64, M],
-    city_names: Dict[UInt64, StringSpan[origin]],
+    city_names: Dict[UInt64, StringSpan[_]],
 ) raises -> String:
     var cities = [
         "{}={}".format(entry.value, d[entry.key])
@@ -324,15 +322,13 @@ def format_output(
     return "{" + ", \n".join(cities) + "}"
 
 
-def process_borrowed_float[
-    origin: ImmOrigin
-](data: StringSpan[origin]) raises -> String:
-    var d = Dict[StringSpan[origin], MeasurementFloat]()
+def process_borrowed_float(data: StringSpan[_]) raises -> String:
+    var d = Dict[StringSpan[data.origin], MeasurementFloat]()
     for line in data.split("\n"):
         if line.byte_length() == 0:
             continue
         var station = line.split(";")
-        var city: StringSpan[origin] = next(station)
+        var city = next(station)
         var val = atof(next(station))
         if city in d:
             d[city].update(val)
@@ -342,7 +338,7 @@ def process_borrowed_float[
 
 
 @always_inline
-def parse_temperature_int[origin: ImmOrigin](text: StringSpan[origin]) -> Int:
+def parse_temperature_int(text: StringSpan[_]) -> Int:
     var bytes = text.as_bytes()
     var negative = bytes[0] == UInt8(ord("-"))
     var value = 0
@@ -353,15 +349,13 @@ def parse_temperature_int[origin: ImmOrigin](text: StringSpan[origin]) -> Int:
     return -value if negative else value
 
 
-def process_borrowed_int[
-    origin: ImmOrigin
-](data: StringSpan[origin]) raises -> String:
-    var d = Dict[StringSpan[origin], MeasurementInt]()
+def process_borrowed_int(data: StringSpan[_]) raises -> String:
+    var d = Dict[StringSpan[data.origin], MeasurementInt]()
     for line in data.split("\n"):
         if line.byte_length() == 0:
             continue
         var station = line.split(";")
-        var city: StringSpan[origin] = next(station)
+        var city = next(station)
         var val = parse_temperature_int(next(station))
         if city in d:
             d[city].update(val)
@@ -400,13 +394,13 @@ def station_fingerprint(city_ptr: Pointer[UInt8, _], city_len: Int) -> UInt64:
 
 
 def process_chunk[
-    origin: ImmOrigin, unchecked_sign: Bool = False, simd_parsing: Bool = True
+    unchecked_sign: Bool = False, simd_parsing: Bool = True
 ](
-    data: ImmSpan[UInt8, origin],
+    data: ImmSpan[UInt8, _],
     start: Int,
     end: Int,
     mut d: Dict[UInt64, MeasurementInt],
-    mut city_names: Dict[UInt64, StringSpan[origin]],
+    mut city_names: Dict[UInt64, StringSpan[data.origin]],
 ) raises -> None:
     var pos = start
 
@@ -697,8 +691,8 @@ def check_worker_errors(errors: List[String]) raises:
 
 
 def process_parallel[
-    origin: ImmOrigin, unchecked_sign: Bool = False
-](data: ImmSpan[UInt8, origin]) raises -> String:
+    unchecked_sign: Bool = False
+](data: ImmSpan[UInt8, _]) raises -> String:
     var num_workers = num_physical_cores() * 2
 
     var boundaries = chunk_boundaries(data, num_workers)
@@ -707,9 +701,9 @@ def process_parallel[
     var thread_dicts = List[Dict[UInt64, MeasurementInt]](
         length=num_workers, fill=Dict[UInt64, MeasurementInt](capacity=1024)
     )
-    var thread_city_names = List[Dict[UInt64, StringSpan[origin]]](
+    var thread_city_names = List[Dict[UInt64, StringSpan[data.origin]]](
         length=num_workers,
-        fill=Dict[UInt64, StringSpan[origin]](capacity=1024),
+        fill={capacity = 1024},
     )
 
     # Process chunks in parallel
@@ -793,9 +787,7 @@ struct MMap:
         if self._size == 0:
             return {}
         return Span(
-            unsafe_ptr=self._data.unsafe_value().unsafe_origin_cast[
-                origin_of(self)
-            ](),
+            unsafe_ptr=self._data.unsafe_value(),
             length=self._size,
         )
 
